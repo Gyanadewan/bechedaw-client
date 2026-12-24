@@ -1,4 +1,5 @@
-import SignInForm from '@/components/auth/SignInForm';
+import SignInForm from "@/components/auth/SignInForm";
+
 
 export const metadata = {
   title: 'Sign In | BecheDaw',
@@ -23,7 +24,7 @@ export default function SignInPage() {
       />
 
       <div className="relative mx-auto flex w-full max-w-7xl justify-center px-4 py-12 sm:px-6 sm:py-16 lg:px-8 lg:py-20">
-        <SignInForm />
+        <SignInForm/>
       </div>
     </section>
   );

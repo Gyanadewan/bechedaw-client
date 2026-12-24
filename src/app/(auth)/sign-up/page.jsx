@@ -2,43 +2,40 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   FiAlertCircle,
   FiCamera,
   FiCheck,
   FiCheckCircle,
-  FiClock,
   FiEye,
   FiEyeOff,
+  FiLoader,
   FiLock,
   FiMail,
-  FiShoppingBag,
-  FiTag,
   FiUser,
   FiUserPlus,
   FiX,
 } from 'react-icons/fi';
+import { getDashboardPathForRole, signUp } from '@/lib/auth-client';
 
 /**
- * BecheDaw Sign Up page — FRONTEND ONLY.
+ * BecheDaw Sign Up page.
  *
- * The backend does not exist yet, so this page:
- * - validates the form on the client only,
- * - sends nothing anywhere and stores nothing (no passwords, no user data,
- *   no profile image upload — the image is only previewed in memory),
- * - builds the future registration payload locally on submit (see
- *   `buildRegistrationPayload`) and discards it.
- *
- * TODO (backend): post that payload to the registration endpoint once it
- * exists. Role mapping is already prepared below:
- * - Buy  -> role: "user"
- * - Sell -> role: "seller", sellerStatus: "pending" (needs Admin approval
- *   before the seller can create listings)
- * There is intentionally no Admin registration option.
+ * Registers with Better Auth email/password (`signUp.email`), sending the
+ * Buy/Sell selection as `sellerStatus` ("none" for Buy, "pending" for
+ * Sell). The server assigns the saved role from that validated
+ * selection ("user" for Buy, "seller" for Sell — see the `databaseHooks`
+ * create hook in `@/lib/auth`). A client-sent `role` must never be
+ * included: the admin plugin marks it `input: false`, so Better Auth
+ * rejects the whole sign-up with FIELD_NOT_ALLOWED (400) and no account
+ * (or sign-in) is possible.
+ * The profile image stays a local preview only — no upload/storage
+ * service is configured yet, so it is not saved to the account.
  */
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const MIN_PASSWORD_LENGTH = 6;
+const MIN_PASSWORD_LENGTH = 8;
 const MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024;
 const UPPERCASE_PATTERN = /[A-Z]/;
 const LOWERCASE_PATTERN = /[a-z]/;
@@ -53,21 +50,6 @@ const inputClassName = (hasError) =>
 
 const focusRingClassName =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16A34A]/40';
-
-const ROLE_OPTIONS = [
-  {
-    value: 'user',
-    title: 'Buy',
-    description: 'Browse and buy pre-loved items',
-    Icon: FiShoppingBag,
-  },
-  {
-    value: 'seller',
-    title: 'Sell',
-    description: 'List and sell your items',
-    Icon: FiTag,
-  },
-];
 
 const STRENGTH_LEVELS = [
   { label: 'Weak', barClassName: 'bg-rose-500', textClassName: 'text-rose-600' },
@@ -138,12 +120,6 @@ function validateField(name, value, values) {
     }
   }
 
-  if (name === 'role') {
-    if (!value) {
-      return 'Please select whether you want to buy or sell.';
-    }
-  }
-
   return '';
 }
 
@@ -184,22 +160,21 @@ function getPasswordStrength(password) {
   return { score, ...level };
 }
 
-/**
- * Shape of the future registration request. Created locally on submit and
- * discarded — never sent, stored, or logged by this frontend-only page.
- * `confirmPassword` is deliberately excluded: it only proves the user typed
- * the same password twice. The profile image stays a File reference for the
- * future upload; until then it is preview-only.
- */
-function buildRegistrationPayload({ fullName, email, password, profileImage, role }) {
-  return {
-    name: fullName.trim(),
-    email: email.trim().toLowerCase(),
-    password,
-    profileImage: profileImage ?? null,
-    role,
-    ...(role === 'seller' ? { sellerStatus: 'pending' } : {}),
-  };
+function getFriendlyAuthError(error) {
+  if (
+    error?.code === 'USER_ALREADY_EXISTS' ||
+    error?.code === 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL' ||
+    error?.status === 422
+  ) {
+    return 'An account with this email already exists. Please sign in instead.';
+  }
+  if (error?.status === 429) {
+    return 'Too many attempts. Please wait a moment and try again.';
+  }
+  if (error?.status === 400) {
+    return 'Please check your details and password, then try again.';
+  }
+  return 'We could not create your account right now. Please try again in a moment.';
 }
 
 function FieldError({ id, message }) {
@@ -234,18 +209,20 @@ function PasswordVisibilityToggle({ visible, onToggle, label }) {
 }
 
 export default function SignUpPage() {
+  const router = useRouter();
   const fullNameRef = useRef(null);
   const emailRef = useRef(null);
   const passwordRef = useRef(null);
   const confirmPasswordRef = useRef(null);
-  const roleUserRef = useRef(null);
   const profileImageRef = useRef(null);
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [role, setRole] = useState('user');
+  // "I want to Buy" saves role "user"; "I want to Sell" saves role
+  // "seller" with sellerStatus "pending" (assigned server-side).
+  const [selectedRole, setSelectedRole] = useState('user');
   const [profileImage, setProfileImage] = useState(null);
   const [profilePreviewUrl, setProfilePreviewUrl] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -255,10 +232,16 @@ export default function SignUpPage() {
     email: '',
     password: '',
     confirmPassword: '',
-    role: '',
     profileImage: '',
   });
-  const [readyMessage, setReadyMessage] = useState('');
+  const [formError, setFormError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const clearFeedback = () => {
+    setFormError('');
+    setSuccessMessage('');
+  };
 
   const passwordStrength = getPasswordStrength(password);
   const passwordRequirements = [
@@ -298,7 +281,7 @@ export default function SignUpPage() {
       setConfirmPassword(value);
     }
 
-    setReadyMessage('');
+    clearFeedback();
     setErrors((current) => {
       const next = { ...current };
 
@@ -330,14 +313,13 @@ export default function SignUpPage() {
   };
 
   const handleRoleChange = (event) => {
-    setRole(event.target.value);
-    setReadyMessage('');
-    setErrors((current) => ({ ...current, role: '' }));
+    setSelectedRole(event.target.value);
+    clearFeedback();
   };
 
   const handleProfileImageChange = (event) => {
     const file = event.target.files?.[0] ?? null;
-    setReadyMessage('');
+    clearFeedback();
 
     if (!file) {
       setProfileImage(null);
@@ -365,7 +347,7 @@ export default function SignUpPage() {
   const removeProfileImage = () => {
     setProfileImage(null);
     setProfilePreviewUrl('');
-    setReadyMessage('');
+    clearFeedback();
     setErrors((current) => ({ ...current, profileImage: '' }));
     if (profileImageRef.current) {
       profileImageRef.current.value = '';
@@ -378,7 +360,6 @@ export default function SignUpPage() {
       ['email', emailRef],
       ['password', passwordRef],
       ['confirmPassword', confirmPasswordRef],
-      ['role', roleUserRef],
       ['profileImage', profileImageRef],
     ];
 
@@ -390,7 +371,7 @@ export default function SignUpPage() {
     }
   };
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
 
     const nextErrors = {
@@ -400,32 +381,50 @@ export default function SignUpPage() {
       confirmPassword: validateField('confirmPassword', confirmPassword, {
         password,
       }),
-      role: validateField('role', role, { password }),
       profileImage: validateProfileImage(profileImage),
     };
     setErrors(nextErrors);
 
     if (Object.values(nextErrors).some(Boolean)) {
-      setReadyMessage('');
+      clearFeedback();
       focusFirstError(nextErrors);
       return;
     }
 
-    // Frontend-only for now: build the future payload locally, then discard
-    // it. Nothing is sent to a backend, stored, or logged.
-    const payload = buildRegistrationPayload({
-      fullName,
-      email,
-      password,
-      profileImage,
-      role,
-    });
+    setIsSubmitting(true);
+    clearFeedback();
 
-    setReadyMessage(
-      payload.role === 'seller'
-        ? 'Your details are valid and the form is ready to connect to the backend. Seller accounts will be created with sellerStatus = pending — an Admin must approve your account before you can create listings. Nothing has been saved or sent: registration will open once the backend is ready.'
-        : 'Your details are valid and the form is ready to connect to the backend. Nothing has been saved or sent: registration will open once the backend is ready, and you can then use this email to sign in.',
-    );
+    try {
+      // The profile image is preview-only and not uploaded. No `role` is
+      // sent: it is assigned by the server from the validated
+      // `sellerStatus` selection, and sending it directly makes Better
+      // Auth reject registration with FIELD_NOT_ALLOWED (400).
+      const { data, error } = await signUp.email({
+        name: fullName.trim(),
+        email: email.trim().toLowerCase(),
+        password,
+        sellerStatus: selectedRole === 'seller' ? 'pending' : 'none',
+      });
+
+      if (error || !data?.user) {
+        setFormError(getFriendlyAuthError(error));
+        return;
+      }
+
+      setSuccessMessage('Account created successfully. Redirecting…');
+      router.replace(
+        getDashboardPathForRole(
+          data.user.role,
+          data.user.sellerStatus,
+          data.user.sellerApplicationStatus,
+        ),
+      );
+      router.refresh();
+    } catch (error) {
+      setFormError(getFriendlyAuthError(error));
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -462,15 +461,24 @@ export default function SignUpPage() {
             </p>
           </div>
 
-          {/* Frontend-only "ready" feedback — not a created account */}
-          {readyMessage && (
+          {/* Registration feedback */}
+          {formError && (
+            <div
+              role="alert"
+              className="mt-6 flex items-start gap-2.5 rounded-xl border border-rose-100 bg-rose-50 px-4 py-3 text-sm leading-relaxed text-rose-700"
+            >
+              <FiAlertCircle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
+              <p>{formError}</p>
+            </div>
+          )}
+          {successMessage && !formError && (
             <div
               role="status"
               aria-live="polite"
               className="mt-6 flex items-start gap-2.5 rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm leading-relaxed text-[#15803D]"
             >
               <FiCheckCircle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
-              <p>{readyMessage}</p>
+              <p>{successMessage}</p>
             </div>
           )}
 
@@ -743,8 +751,8 @@ export default function SignUpPage() {
                     id="profile-image-help"
                     className="mt-1.5 text-xs leading-relaxed text-gray-500"
                   >
-                    Image up to 5 MB. Preview only — your photo isn’t uploaded
-                    until the backend is ready.
+                    Image up to 5 MB. Preview only for now — your photo
+                    isn’t saved to your account yet.
                   </p>
                   {profileImage && (
                     <p className="mt-1 truncate text-xs font-medium text-gray-600">
@@ -759,93 +767,71 @@ export default function SignUpPage() {
               />
             </div>
 
-            {/* Role selection */}
-            <fieldset
-              className="mt-5"
-              aria-describedby={errors.role ? 'role-error' : undefined}
-            >
-              <legend className="text-sm font-semibold text-gray-900">
+            {/* Account role */}
+            <fieldset className="mt-5">
+              <legend className="mb-1.5 text-sm font-semibold text-gray-900">
                 I want to
               </legend>
-              <div className="mt-2 grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 sm:gap-4">
-                {ROLE_OPTIONS.map(({ value, title, description, Icon }) => {
-                  const isSelected = role === value;
-
-                  return (
-                    <label key={value} className="cursor-pointer">
-                      <input
-                        ref={value === 'user' ? roleUserRef : undefined}
-                        type="radio"
-                        name="role"
-                        value={value}
-                        checked={isSelected}
-                        onChange={handleRoleChange}
-                        className="peer sr-only"
-                      />
-                      <span
-                        className={`flex h-full items-start gap-3 rounded-2xl border p-4 transition-all duration-200 peer-focus-visible:ring-2 peer-focus-visible:ring-[#16A34A]/40 ${
-                          isSelected
-                            ? 'border-[#16A34A] bg-emerald-50 shadow-[0_8px_30px_-12px_rgba(22,163,74,0.35)] ring-1 ring-[#16A34A]/30'
-                            : 'border-gray-200 bg-white hover:border-emerald-200 hover:bg-emerald-50/60'
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors duration-200 ${
-                            isSelected
-                              ? 'bg-[#16A34A] text-white shadow-sm shadow-emerald-600/25'
-                              : 'bg-emerald-50 text-[#16A34A]'
-                          }`}
-                        >
-                          <Icon className="h-5 w-5" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-1.5 text-[15px] font-semibold text-gray-900">
-                            {title}
-                            {isSelected && (
-                              <FiCheckCircle
-                                aria-hidden="true"
-                                className="h-4 w-4 shrink-0 text-[#16A34A]"
-                              />
-                            )}
-                          </span>
-                          <span className="mt-0.5 block text-sm leading-snug text-gray-600">
-                            {description}
-                          </span>
-                        </span>
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-              <FieldError id="role-error" message={errors.role} />
-
-              {role === 'seller' && (
-                <div
-                  role="note"
-                  className="mt-3 flex items-start gap-2.5 rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm leading-relaxed text-[#15803D]"
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label
+                  className={`flex cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 shadow-sm transition outline-none ${
+                    selectedRole === 'user'
+                      ? 'border-[#16A34A]/50 bg-emerald-50 ring-4 ring-[#16A34A]/10'
+                      : 'border-gray-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/50'
+                  }`}
                 >
-                  <FiClock aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
-                  <p>
-                    <span className="font-semibold">
-                      Seller approval required.
-                    </span>{' '}
-                    Your seller status will be{' '}
-                    <span className="font-semibold">pending</span> after
-                    registration. An Admin must approve your account before
-                    you can create product listings.
-                  </p>
-                </div>
-              )}
+                  <input
+                    type="radio"
+                    name="role"
+                    value="user"
+                    checked={selectedRole === 'user'}
+                    onChange={handleRoleChange}
+                    className={`h-4 w-4 shrink-0 accent-[#16A34A] ${focusRingClassName}`}
+                  />
+                  <span className="text-[15px] font-medium text-gray-900">
+                    I want to Buy
+                  </span>
+                </label>
+                <label
+                  className={`flex cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 shadow-sm transition outline-none ${
+                    selectedRole === 'seller'
+                      ? 'border-[#16A34A]/50 bg-emerald-50 ring-4 ring-[#16A34A]/10'
+                      : 'border-gray-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/50'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="role"
+                    value="seller"
+                    checked={selectedRole === 'seller'}
+                    onChange={handleRoleChange}
+                    className={`h-4 w-4 shrink-0 accent-[#16A34A] ${focusRingClassName}`}
+                  />
+                  <span className="text-[15px] font-medium text-gray-900">
+                    I want to Sell
+                  </span>
+                </label>
+              </div>
             </fieldset>
 
             {/* Submit */}
             <button
               type="submit"
-              className={`mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#16A34A] px-6 py-3.5 text-[15px] font-semibold whitespace-nowrap text-white shadow-md shadow-emerald-600/25 transition-all duration-200 hover:-translate-y-px hover:bg-[#15803D] hover:shadow-lg hover:shadow-emerald-600/25 ${focusRingClassName}`}
+              disabled={isSubmitting}
+              aria-busy={isSubmitting}
+              className={`mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#16A34A] px-6 py-3.5 text-[15px] font-semibold whitespace-nowrap text-white shadow-md shadow-emerald-600/25 transition-all duration-200 hover:-translate-y-px hover:bg-[#15803D] hover:shadow-lg hover:shadow-emerald-600/25 disabled:cursor-not-allowed disabled:opacity-70 disabled:hover:translate-y-0 disabled:hover:shadow-md ${focusRingClassName}`}
             >
-              <FiUserPlus aria-hidden="true" className="h-5 w-5" />
-              Create Account
+              {isSubmitting ? (
+                <>
+                  <FiLoader aria-hidden="true" className="h-5 w-5 animate-spin" />
+                  Creating account…
+                </>
+              ) : (
+                <>
+                  <FiUserPlus aria-hidden="true" className="h-5 w-5" />
+                  Create Account
+                </>
+              )}
             </button>
           </form>
 

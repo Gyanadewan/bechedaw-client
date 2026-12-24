@@ -1,99 +1,259 @@
-/**
- * BecheDaw authentication adapter — the single integration point for sign-in.
- *
- * STATUS: Authentication is NOT configured in this project yet.
- * - `package.json` has no `better-auth` dependency (only next/react/react-icons).
- * - There is no auth server config, auth client, `/api/auth/*` route, or `.env`.
- *
- * Do NOT add fake logins, manually stored passwords, hardcoded users/roles,
- * or invented API endpoints here.
- *
- * TODO — wire up Better Auth once it is installed/configured:
- * 1. Create the Better Auth server config (e.g. `src/lib/auth-server.js`,
- *    with the database adapter, email/password and Google providers, and a
- *    server-defined `role` field on the user schema) plus its
- *    `app/api/auth/[...all]` route handler and required env secrets.
- * 2. Create `src/lib/auth-client.js` with `createAuthClient()` from
- *    `better-auth/react`, then replace the stub bodies below with, e.g.:
- *
- *      import { signIn } from "@/lib/auth-client";
- *
- *      // Email + password:
- *      const { data, error } = await signIn.email({
- *        email,
- *        password,
- *        rememberMe,
- *      });
- *      if (error) throw error;
- *      return data; // data.user — any `role` must come from the server session
- *
- *      // Google (only after the Google provider + env credentials exist):
- *      await signIn.social({ provider: "google", callbackURL: "/" });
- *
- * 3. Confirm the role redirect paths below against the real dashboard
- *    routes once those routes are created.
- */
+// SERVER-ONLY Better Auth configuration.
+// Never import this file from a Client Component: it imports the MongoDB
+// driver. Client code must use `@/lib/auth-client` instead.
 
-/** Thrown until Better Auth is configured — lets the UI show honest feedback. */
-export class AuthNotConfiguredError extends Error {
-  constructor(action = "Sign-in") {
-    super(
-      `${action} is not available yet because authentication has not been configured for BecheDaw.`,
-    );
-    this.name = "AuthNotConfiguredError";
-    this.code = "AUTH_NOT_CONFIGURED";
-  }
+import { betterAuth } from "better-auth";
+import { admin } from "better-auth/plugins/admin";
+import { createAccessControl } from "better-auth/plugins/access";
+import { defaultStatements } from "better-auth/plugins/admin/access";
+import { MongoClient } from "mongodb";
+import { mongodbAdapter } from "@better-auth/mongo-adapter";
+import { headers } from "next/headers";
+
+export const USER_ROLES = ["buyer", "seller", "admin"];
+export const DEFAULT_ROLE = "buyer";
+
+export function normalizeRole(role) {
+  return USER_ROLES.includes(role) ? role : DEFAULT_ROLE;
 }
 
-/**
- * Sign in with email and password.
- *
- * @param {{ email: string, password: string, rememberMe: boolean }} credentials
- * @returns {Promise<{ user: { id?: string, email?: string, role?: string } }>}
- *   Resolves with the authenticated user returned by the auth provider.
- *   The user's `role`, when present, must originate from the verified
- *   server-side session — never from form input or email heuristics.
- */
-export async function signInWithEmail() {
-  // TODO: replace with the Better Auth `signIn.email(...)` call shown above.
-  throw new AuthNotConfiguredError("Email sign-in");
-}
-
-/**
- * Sign in with Google.
- * Only usable once Better Auth's Google provider is configured with env
- * credentials; resolves/redirects through the provider until then it throws.
- *
- * @returns {Promise<never>}
- */
-export async function signInWithGoogle() {
-  // TODO: replace with `signIn.social({ provider: "google", ... })` (see above).
-  throw new AuthNotConfiguredError("Google sign-in");
-}
-
-/**
- * Post-sign-in destinations by role.
- *
- * TODO: confirm these paths against the actual dashboard routes when they
- * are created (`/seller` and `/admin` do not exist in this project yet).
- * Unknown or missing roles fall back to the home page — never grant a
- * privileged destination based on unverified client-side data.
- */
-const ROLE_REDIRECTS = {
-  admin: "/admin",
-  seller: "/seller",
-  buyer: "/listings",
-  user: "/listings",
+// Route segments per Assignment 10: the buyer role lives at
+// `/dashboard/user`; seller and admin use their role names.
+const ROLE_DASHBOARD_SEGMENTS = {
+  buyer: "user",
+  seller: "seller",
+  admin: "admin",
 };
 
+export function getDashboardPath(role, sellerStatus, sellerApplicationStatus) {
+  const normalizedRole = normalizeRole(role);
+  const isApprovedSeller =
+    sellerStatus === "approved" || sellerApplicationStatus === "approved";
+  const isPendingSeller =
+    !isApprovedSeller &&
+    (sellerStatus === "pending" || sellerApplicationStatus === "pending");
+
+  // Pending sellers land on the pending-status page, not the seller
+  // dashboard. Approved sellers (and legacy sellers with no status
+  // recorded) use the seller dashboard.
+  if (normalizedRole === "seller" && isPendingSeller) {
+    return "/dashboard/seller-pending";
+  }
+  return `/dashboard/${ROLE_DASHBOARD_SEGMENTS[normalizedRole]}`;
+}
+
+export const SELLER_APPLICATION_STATUSES = [
+  "none",
+  "pending",
+  "approved",
+  "rejected",
+];
+
+export function normalizeSellerApplicationStatus(status) {
+  return SELLER_APPLICATION_STATUSES.includes(status) ? status : "none";
+}
+
+// Access control for the three BecheDaw roles. Only `admin` may use the
+// admin plugin endpoints (including set-role); buyer/seller have no
+// user-management permissions.
+const ac = createAccessControl(defaultStatements);
+const buyerRole = ac.newRole({
+  user: [],
+  session: [],
+});
+const sellerRole = ac.newRole({
+  user: [],
+  session: [],
+});
+const adminRole = ac.newRole({
+  user: [
+    "create",
+    "list",
+    "set-role",
+    "ban",
+    "impersonate",
+    "delete",
+    "set-password",
+    "set-email",
+    "set-phone",
+    "get",
+    "update",
+  ],
+  session: ["list", "revoke", "delete"],
+});
+
+// Reuse one MongoClient per server instance (Next.js dev / Vercel
+// serverless module cache keeps this singleton warm).
+const client = new MongoClient(process.env.MONGODB_URI);
+const db = client.db("bechedaw");
+
+// Server-only database handle for dashboard queries/actions in
+// `@/lib/dashboard-data` and server actions. Never import from client code.
+export const mongoDb = db;
+
+export const auth = betterAuth({
+  secret: process.env.BETTER_AUTH_SECRET,
+  baseURL: process.env.BETTER_AUTH_URL,
+  emailAndPassword: {
+    enabled: true,
+    minPasswordLength: 8,
+    maxPasswordLength: 128,
+  },
+  session: {
+    expiresIn: 60 * 60 * 24 * 7, // 7 days
+    updateAge: 60 * 60 * 24, // refresh rolling expiry at most once a day
+    // Cookie cache is intentionally left disabled so server-side role
+    // checks always read the current role from the database session.
+  },
+  // Assigns the saved `role` for email/password sign-ups from the
+  // validated `sellerStatus` selection ("I want to Buy/Sell" on the
+  // Sign Up page). The client can never send `role` itself: the admin
+  // plugin marks it `input: false` with no default, so a client-sent
+  // role throws FIELD_NOT_ALLOWED (400) before user creation. This
+  // trusted server-side hook therefore converts the accepted
+  // `sellerStatus` input into the stored role:
+  //   "pending" -> role "seller" (seller application awaiting approval)
+  //   "none"    -> role "user"   (regular user; normalizeRole maps it
+  //                               to the buyer dashboard segment)
+  // Sign-ups without `sellerStatus` (admin-created users, OAuth) are
+  // left untouched, preserving admin-chosen/default roles. It also
+  // keeps the canonical `sellerApplicationStatus` field (read by the
+  // admin seller-review flow) in sync with `sellerStatus`.
+  databaseHooks: {
+    user: {
+      create: {
+        before: async (user) => {
+          if (user.sellerStatus === "pending") {
+            return {
+              data: {
+                ...user,
+                role: "seller",
+                sellerApplicationStatus: "pending",
+              },
+            };
+          }
+          if (user.sellerStatus === "none") {
+            return {
+              data: {
+                ...user,
+                role: "user",
+                sellerApplicationStatus: "none",
+              },
+            };
+          }
+          return undefined;
+        },
+      },
+    },
+  },
+  user: {
+    additionalFields: {
+      // Buy/Sell selection sent from the Sign Up page. Clients may only
+      // request "pending" (Sell) or "none" (Buy); the transform clamps
+      // any other value (e.g. "approved") to "none", so clients can
+      // never self-approve. The create hook above turns this validated
+      // selection into the saved `role`. "approved"/"rejected" are set
+      // only by trusted server-side admin operations.
+      sellerStatus: {
+        type: "string",
+        required: false,
+        defaultValue: "none",
+        input: true,
+        transform: {
+          input: (value) => (value === "pending" ? "pending" : "none"),
+        },
+      },
+      // Seller-application lifecycle. Clients may only *request* "pending"
+      // at sign-up (the "I want to Sell" option); the transform clamps any
+      // other client-supplied value to "none", so clients can never
+      // self-approve. "approved"/"rejected" are set only by trusted
+      // server-side admin operations. `role` stays server-assigned:
+      // the admin plugin marks it `input: false` with no default, so
+      // sending it from a client throws FIELD_NOT_ALLOWED (400) and
+      // previously broke registration entirely.
+      sellerApplicationStatus: {
+        type: "string",
+        required: false,
+        defaultValue: "none",
+        input: true,
+        transform: {
+          input: (value) => (value === "pending" ? "pending" : "none"),
+        },
+      },
+    },
+  },
+  database: mongodbAdapter(db, {
+    client,
+  }),
+  plugins: [
+    // The admin plugin adds a `role` field with `input: false`, so no
+    // client sign-up/sign-in request can ever set it directly. New users
+    // receive `defaultRole` ("buyer") unless the trusted `databaseHooks`
+    // create hook above assigns "user"/"seller" from the validated
+    // `sellerStatus` sign-up selection; `admin` can only be assigned
+    // through the admin-guarded set-role endpoint (see `setUserRole`
+    // below) or a trusted direct database update when bootstrapping
+    // the very first admin.
+    admin({
+      ac,
+      defaultRole: DEFAULT_ROLE,
+      adminRoles: ["admin"],
+      roles: {
+        buyer: buyerRole,
+        seller: sellerRole,
+        admin: adminRole,
+      },
+    }),
+  ],
+});
+
 /**
- * @param {string | undefined} role Role from the verified server session.
- * @returns {string} Path to redirect to after a successful sign-in.
+ * Server-side session lookup for Server Components / Route Handlers.
+ * Returns the Better Auth session (including `user.role`) or `null`.
  */
-export function getPostSignInRedirect(role) {
-  if (typeof role !== "string") {
-    return "/";
+export async function getServerSession() {
+  const requestHeaders = await headers();
+  const session = await auth.api.getSession({ headers: requestHeaders });
+  return session ?? null;
+}
+
+/**
+ * Server-side role verification. Returns the session only when the
+ * signed-in user actually has one of `allowedRoles`; otherwise `null`.
+ * Callers decide whether to redirect to sign-in or to the user's own
+ * dashboard. Never trust a role sent from the client.
+ */
+export async function requireRole(allowedRoles) {
+  const session = await getServerSession();
+  if (!session?.user) {
+    return null;
+  }
+  return allowedRoles.includes(normalizeRole(session.user.role))
+    ? session
+    : null;
+}
+
+/**
+ * Trusted server-side role assignment. This is a plain server function
+ * (not a public route): it re-verifies that the caller is a signed-in
+ * admin and then delegates to the admin plugin's permission-checked
+ * set-role endpoint. The first admin account must be promoted directly
+ * in MongoDB (Atlas data explorer: set `role` to "admin" on that user)
+ * because no admin exists yet to call this.
+ */
+export async function setUserRole({ userId, role }) {
+  if (!USER_ROLES.includes(role)) {
+    throw new Error(`Invalid role: ${role}`);
   }
 
-  return ROLE_REDIRECTS[role.trim().toLowerCase()] ?? "/";
+  const session = await getServerSession();
+  if (!session?.user || normalizeRole(session.user.role) !== "admin") {
+    throw new Error("Forbidden: only an admin can assign roles.");
+  }
+
+  const requestHeaders = await headers();
+  return auth.api.setRole({
+    headers: requestHeaders,
+    body: { userId, role },
+  });
 }

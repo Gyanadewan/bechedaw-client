@@ -15,11 +15,7 @@ import {
   FiShoppingBag,
 } from 'react-icons/fi';
 import { FcGoogle } from 'react-icons/fc';
-import {
-  getPostSignInRedirect,
-  signInWithEmail,
-  signInWithGoogle,
-} from '@/lib/auth';
+import { getDashboardPathForRole, signIn } from '@/lib/auth-client';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD_LENGTH = 8;
@@ -72,11 +68,7 @@ function validateForm(email, password) {
  * is shown inline (see the `role="alert"` / `role="status"` regions below).
  */
 function getFriendlyAuthError(error) {
-  if (error?.code === 'AUTH_NOT_CONFIGURED') {
-    return "Sign-in isn't available yet because authentication hasn't been configured for BecheDaw. Please check back later, or contact support if you need help accessing your account.";
-  }
-
-  if (error?.status === 401 || error?.status === 403) {
+  if (error?.code === 'INVALID_EMAIL_OR_PASSWORD' || error?.status === 401 || error?.status === 403) {
     return 'Incorrect email or password. Please check your details and try again.';
   }
 
@@ -196,13 +188,18 @@ export default function SignInForm() {
     setSuccessMessage('');
 
     try {
-      const result = await signInWithEmail({
+      const { data, error } = await signIn.email({
         email: email.trim(),
         password,
         rememberMe,
       });
 
-      // Reached only after the auth provider verifies the credentials.
+      if (error || !data?.user) {
+        setFormError(getFriendlyAuthError(error));
+        return;
+      }
+
+      // Reached only after Better Auth verifies the credentials.
       try {
         if (rememberMe) {
           window.localStorage.setItem(REMEMBERED_EMAIL_KEY, email.trim());
@@ -214,8 +211,17 @@ export default function SignInForm() {
       }
 
       setSuccessMessage('Signed in successfully. Redirecting…');
-      // Redirect by the role returned in the verified session (see @/lib/auth).
-      router.replace(getPostSignInRedirect(result?.user?.role));
+      // Redirect by the saved role/status returned in the verified
+      // session (never by any frontend selection). Pending sellers go
+      // to the pending-status page; the dashboard pages re-verify the
+      // role on the server.
+      router.replace(
+        getDashboardPathForRole(
+          data.user.role,
+          data.user.sellerStatus,
+          data.user.sellerApplicationStatus,
+        ),
+      );
       router.refresh();
     } catch (error) {
       setFormError(getFriendlyAuthError(error));
@@ -230,11 +236,20 @@ export default function SignInForm() {
     setSuccessMessage('');
 
     try {
-      // TODO: resolves/redirects through Better Auth once the Google
-      // provider is configured; throws AuthNotConfiguredError until then.
-      await signInWithGoogle();
-    } catch (error) {
-      setFormError(getFriendlyAuthError(error));
+      const { error } = await signIn.social({
+        provider: 'google',
+        callbackURL: '/',
+      });
+
+      if (error) {
+        setFormError(
+          "Google sign-in isn't available yet. Please sign in with your email and password instead.",
+        );
+      }
+    } catch {
+      setFormError(
+        "Google sign-in isn't available yet. Please sign in with your email and password instead.",
+      );
     } finally {
       setIsGoogleSubmitting(false);
     }
