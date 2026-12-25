@@ -1,18 +1,18 @@
-import { notFound } from 'next/navigation';
-import Link from 'next/link';
+import { notFound } from "next/navigation";
+import Link from "next/link";
 import {
   FiAlertCircle,
   FiArrowLeft,
   FiMapPin,
   FiShoppingCart,
   FiTag,
-} from 'react-icons/fi';
-import { getServerSession, normalizeRole } from '@/lib/auth';
-import { formatDate, formatMoney, getListingById } from '@/lib/dashboard-data';
+} from "react-icons/fi";
+import { getServerSession, normalizeRole } from "@/lib/auth";
+import { formatDate, formatMoney, getListingById } from "@/lib/dashboard-data";
 
 export const metadata = {
-  title: 'Listing Details | BecheDaw',
-  description: 'View the full details of this BecheDaw listing.',
+  title: "Listing Details | BecheDaw",
+  description: "View the full details of this BecheDaw listing.",
 };
 
 // Product ids are MongoDB ObjectIds (24 hex chars), as issued by the
@@ -27,12 +27,12 @@ export default async function ListingDetailsPage(props) {
   }
 
   let listing = null;
-  let loadError = '';
+  let loadError = "";
   try {
     listing = await getListingById(listingId);
   } catch {
     loadError =
-      'We could not load this listing right now. Please go back to listings and try again shortly.';
+      "We could not load this listing right now. Please go back to listings and try again shortly.";
   }
 
   // `getListingById` returns null when the backend says the product
@@ -45,7 +45,7 @@ export default async function ListingDetailsPage(props) {
   const role = session?.user ? normalizeRole(session.user.role) : null;
   // Buyers (and guests, who are sent to sign in) see Buy Now; sellers
   // and admins do not buy from their own marketplace listings.
-  const canBuy = !role || role === 'buyer';
+  const canBuy = !role || role === "buyer";
 
   return (
     <section className="bg-gray-50">
@@ -63,7 +63,10 @@ export default async function ListingDetailsPage(props) {
             role="alert"
             className="mt-6 flex items-start gap-2.5 rounded-xl border border-rose-100 bg-rose-50 px-4 py-3 text-sm leading-relaxed text-rose-700"
           >
-            <FiAlertCircle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
+            <FiAlertCircle
+              aria-hidden="true"
+              className="mt-0.5 h-5 w-5 shrink-0"
+            />
             <p>{loadError}</p>
           </div>
         ) : (
@@ -112,7 +115,10 @@ export default async function ListingDetailsPage(props) {
               <dl className="mt-6 space-y-2.5 text-sm">
                 {listing.location && (
                   <div className="flex items-center gap-2 text-gray-600">
-                    <FiMapPin aria-hidden="true" className="h-4 w-4 shrink-0 text-gray-400" />
+                    <FiMapPin
+                      aria-hidden="true"
+                      className="h-4 w-4 shrink-0 text-gray-400"
+                    />
                     <dt className="sr-only">Location</dt>
                     <dd>{listing.location}</dd>
                   </div>
@@ -133,12 +139,15 @@ export default async function ListingDetailsPage(props) {
                   <dt className="font-medium text-gray-500">Listed</dt>
                   <dd>{formatDate(listing.createdAt)}</dd>
                 </div>
-                {listing.updatedAt && listing.updatedAt !== listing.createdAt && (
-                  <div className="flex items-center gap-2 text-gray-600">
-                    <dt className="font-medium text-gray-500">Last updated</dt>
-                    <dd>{formatDate(listing.updatedAt)}</dd>
-                  </div>
-                )}
+                {listing.updatedAt &&
+                  listing.updatedAt !== listing.createdAt && (
+                    <div className="flex items-center gap-2 text-gray-600">
+                      <dt className="font-medium text-gray-500">
+                        Last updated
+                      </dt>
+                      <dd>{formatDate(listing.updatedAt)}</dd>
+                    </div>
+                  )}
               </dl>
 
               <div className="mt-6 border-t border-gray-100 pt-6">
@@ -152,13 +161,13 @@ export default async function ListingDetailsPage(props) {
 
               {canBuy &&
                 (role ? (
-                  <button
-                    type="button"
+                  <Link
+                    href={`/checkout/${listing.id}`}
                     className="mt-8 inline-flex items-center justify-center gap-2 rounded-full bg-[#16A34A] px-8 py-3.5 text-sm font-semibold whitespace-nowrap text-white shadow-sm shadow-emerald-600/25 transition-all duration-200 hover:-translate-y-px hover:bg-[#15803D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16A34A]/40"
                   >
                     <FiShoppingCart aria-hidden="true" className="h-4 w-4" />
                     Buy Now
-                  </button>
+                  </Link>
                 ) : (
                   <Link
                     href="/sign-in"
