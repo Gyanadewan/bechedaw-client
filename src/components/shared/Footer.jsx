@@ -52,7 +52,7 @@ const Footer = () => {
             <ul className="space-y-4 text-sm">
               {[
                 ["Home", "/"],
-                ["Browse Listings", "/browse-listings"],
+                ["Browse Listings", "/listings"],
                 ["Categories", "/categories"],
                 ["About Us", "/about"],
                 ["Contact Us", "/contact"],

@@ -14,6 +14,7 @@ import Panel from '@/components/dashboard/Panel';
 import StatCard from '@/components/dashboard/StatCard';
 import {
   countDocuments,
+  countListings,
   formatDate,
   getAllUsers,
   getPendingSellerApplications,
@@ -42,7 +43,7 @@ export default async function AdminOverviewPage() {
     countDocuments('user', { role: 'seller' }),
     countDocuments('user', { role: 'admin' }),
     countDocuments('user', { sellerApplicationStatus: 'pending' }),
-    countDocuments('listings'),
+    countListings(),
     countDocuments('orders'),
     countDocuments('reviews'),
     getPendingSellerApplications(),

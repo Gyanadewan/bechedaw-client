@@ -2,10 +2,15 @@
 // handle from `@/lib/auth`; never import this from Client Components.
 //
 // Collections: Better Auth owns `user`/`session`/`account`/`verification`.
-// Marketplace collections (`listings`, `orders`, `reviews`) are created
-// on first use. Orders/reviews have no creation flow yet, so queries
-// legitimately return empty results until those features exist — the
-// dashboards render honest empty states instead of sample data.
+// Orders/reviews (`orders`, `reviews`) are created on first use and
+// have no creation flow yet, so queries legitimately return empty
+// results until those features exist — the dashboards render honest
+// empty states instead of sample data.
+//
+// Listings/products are the exception: they live in the Express
+// backend's `products` collection and are read through its public
+// GET APIs (`/api/products`), the same API the server actions write
+// to. There is no Next.js-side `listings` collection anymore.
 
 import { ObjectId } from "mongodb";
 import {
@@ -95,6 +100,7 @@ function serializeListing(doc) {
     id: String(doc._id),
     sellerId: doc.sellerId ? String(doc.sellerId) : null,
     sellerEmail: doc.sellerEmail || "",
+    sellerName: doc.sellerName || "",
     title: doc.title || "",
     description: doc.description || "",
     price: Number(doc.price) || 0,
@@ -182,23 +188,68 @@ export async function getSellers() {
   return docs.map(serializeUser);
 }
 
-// ---- Listings ----
+// ---- Listings (Express `/api/products` API) ----
+
+// Server-side only. `API_URL` wins when set (deployed backends);
+// `NEXT_PUBLIC_API_URL` is the existing local-dev setting.
+const API_BASE_URL = (
+  process.env.API_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://localhost:5000"
+).replace(/\/+$/, "");
+
+async function fetchProducts(path) {
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/products${path}`, {
+      // No-store: a newly created listing must show up immediately on
+      // My Listings / Browse after the redirect, never a cached page.
+      cache: "no-store",
+    });
+  } catch {
+    throw new Error(
+      "Could not reach the listings service. Please try again later.",
+    );
+  }
+  if (!response.ok) {
+    let message = "";
+    try {
+      message = (await response.json())?.message || "";
+    } catch {
+      // Non-JSON error body; fall through to the generic message.
+    }
+    throw new Error(message || `Listings request failed (${response.status}).`);
+  }
+  return response.json();
+}
 
 export async function getListingsBySeller(sellerId) {
-  const docs = await findSorted("listings", { sellerId: String(sellerId) });
+  const docs = await fetchProducts(
+    `?sellerId=${encodeURIComponent(String(sellerId))}`,
+  );
   return docs.map(serializeListing);
 }
 
 export async function getAllListings() {
-  const docs = await findSorted("listings", {});
+  const docs = await fetchProducts("");
   return docs.map(serializeListing);
 }
 
+export async function countListings() {
+  const docs = await fetchProducts("");
+  return docs.length;
+}
+
 export async function getListingById(id) {
-  const doc = await mongoDb
-    .collection("listings")
-    .findOne({ $or: toIdQuery(id) });
-  return serializeListing(doc);
+  try {
+    const doc = await fetchProducts(`/${encodeURIComponent(id)}`);
+    return serializeListing(doc);
+  } catch (error) {
+    if (error.message === "Product not found") {
+      return null;
+    }
+    throw error;
+  }
 }
 
 // ---- Orders ----

@@ -4,9 +4,11 @@
 // session and role on the server and treats FormData as untrusted —
 // rendering a form for an authorized role is never the security check.
 
+import { headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { ObjectId } from 'mongodb';
 import {
+  auth,
   getServerSession,
   mongoDb,
   normalizeRole,
@@ -102,11 +104,69 @@ function validateListingForm(formData) {
   return { title, description, price, category, condition, location, imageUrl };
 }
 
+// Listings are stored by the Express backend (`/api/products`,
+// `products` collection) — never written to MongoDB from here.
+// Server-side only. `API_URL` wins when set (deployed backends);
+// `NEXT_PUBLIC_API_URL` is the existing local-dev setting.
+const API_BASE_URL = (
+  process.env.API_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  'http://localhost:5000'
+).replace(/\/+$/, '');
+
+// Exchange the Better Auth session cookie for a short-lived JWT the
+// Express API can verify against /api/auth/jwks (see `verifyToken`
+// on the server). The token carries the user id as `sub`; the server
+// re-reads the user (role + seller approval) from the database.
+async function getAccessToken() {
+  const requestHeaders = await headers();
+  const result = await auth.api.getToken({ headers: requestHeaders });
+  if (!result?.token) {
+    throw new Error('Your session has expired. Please sign in again.');
+  }
+  return result.token;
+}
+
+async function productsApiRequest(path, { method, body } = {}) {
+  const token = await getAccessToken();
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/products${path}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      cache: 'no-store',
+    });
+  } catch {
+    throw new Error(
+      'Could not reach the listings service. Please try again later.',
+    );
+  }
+
+  if (!response.ok) {
+    let message = '';
+    try {
+      message = (await response.json())?.message || '';
+    } catch {
+      // Non-JSON error body; fall through to the generic message.
+    }
+    throw new Error(
+      message || 'The listings service could not save this listing. Please try again.',
+    );
+  }
+  return response;
+}
+
 function revalidateSellerPaths() {
   revalidatePath('/dashboard/seller');
   revalidatePath('/dashboard/seller/listings');
   revalidatePath('/dashboard/admin/listings');
   revalidatePath('/dashboard/admin');
+  // Browse Listings (public) must show the new/changed listing too.
+  revalidatePath('/listings');
 }
 
 function revalidateAdminUserPaths() {
@@ -157,35 +217,26 @@ export async function createListingAction(formData) {
   }
 
   const fields = validateListingForm(formData);
-  const now = new Date();
-  await mongoDb.collection('listings').insertOne({
-    ...fields,
-    sellerId: String(user.id),
-    sellerEmail: user.email,
-    status: 'active',
-    createdAt: now,
-    updatedAt: now,
-  });
+
+  // The Express backend stamps sellerId/sellerEmail/status/timestamps
+  // from the authenticated seller; only the validated listing fields
+  // are sent. It re-checks role + approval server-side.
+  await productsApiRequest('', { method: 'POST', body: fields });
 
   revalidateSellerPaths();
 }
 
 export async function updateListingAction(formData) {
-  const user = await requireUserWithRoles(['seller']);
+  await requireUserWithRoles(['seller']);
   const id = cleanString(formData.get('id'), 'Listing', { max: 64 });
   const fields = validateListingForm(formData);
 
-  const idFilter = ObjectId.isValid(id)
-    ? { $or: [{ _id: new ObjectId(id) }, { _id: id }] }
-    : { _id: id };
-
-  const result = await mongoDb.collection('listings').updateOne(
-    { $and: [idFilter, { sellerId: String(user.id) }] },
-    { $set: { ...fields, updatedAt: new Date() } },
-  );
-  if (result.matchedCount === 0) {
-    throw new Error('Listing not found, or you do not own this listing.');
-  }
+  // Seller-scoped on the backend: another seller's listing returns
+  // "Product not found" there, surfaced to the form as the error.
+  await productsApiRequest(`/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: fields,
+  });
 
   revalidateSellerPaths();
 }
@@ -196,26 +247,14 @@ export async function deleteListingAction(formData) {
     throw new Error('You must be signed in to do that.');
   }
   const role = normalizeRole(session.user.role);
-  const id = cleanString(formData.get('id'), 'Listing', { max: 64 });
-
-  const idFilter = ObjectId.isValid(id)
-    ? { $or: [{ _id: new ObjectId(id) }, { _id: id }] }
-    : { _id: id };
-  const filter =
-    role === 'admin'
-      ? idFilter
-      : role === 'seller'
-        ? { $and: [idFilter, { sellerId: String(session.user.id) }] }
-        : null;
-
-  if (!filter) {
+  if (role !== 'admin' && role !== 'seller') {
     throw new Error('You do not have permission to do that.');
   }
+  const id = cleanString(formData.get('id'), 'Listing', { max: 64 });
 
-  const result = await mongoDb.collection('listings').deleteOne(filter);
-  if (result.deletedCount === 0) {
-    throw new Error('Listing not found, or you do not have permission to delete it.');
-  }
+  // The backend enforces ownership again (seller: own listings only;
+  // admin: any listing) and reports misses as "Product not found".
+  await productsApiRequest(`/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
   revalidateSellerPaths();
 }

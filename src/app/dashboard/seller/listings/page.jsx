@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
-import { FiEdit2, FiPlusCircle } from 'react-icons/fi';
+import { FiAlertCircle, FiEdit2, FiPlusCircle } from 'react-icons/fi';
 import DeleteListingButton from '@/components/dashboard/DeleteListingButton';
 import EmptyState from '@/components/dashboard/EmptyState';
 import Panel from '@/components/dashboard/Panel';
@@ -17,7 +17,15 @@ export default async function SellerListingsPage() {
   if (!session?.user) {
     redirect('/sign-in');
   }
-  const listings = await getListingsBySeller(session.user.id);
+
+  let listings = [];
+  let loadError = '';
+  try {
+    listings = await getListingsBySeller(session.user.id);
+  } catch {
+    loadError =
+      'We could not load your listings right now. Please refresh the page or try again shortly.';
+  }
 
   return (
     <div className="space-y-6">
@@ -38,7 +46,15 @@ export default async function SellerListingsPage() {
           </Link>
         </div>
 
-        {listings.length === 0 ? (
+        {loadError ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-xl border border-rose-100 bg-rose-50 px-4 py-3 text-sm leading-relaxed text-rose-700"
+          >
+            <FiAlertCircle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
+            <p>{loadError}</p>
+          </div>
+        ) : listings.length === 0 ? (
           <EmptyState
             title="No listings yet"
             description="You have not created any listings yet. Add your first item to start selling on BecheDaw."

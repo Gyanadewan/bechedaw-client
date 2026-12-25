@@ -1,3 +1,4 @@
+import { FiAlertCircle } from 'react-icons/fi';
 import DeleteListingButton from '@/components/dashboard/DeleteListingButton';
 import EmptyState from '@/components/dashboard/EmptyState';
 import Panel from '@/components/dashboard/Panel';
@@ -9,7 +10,14 @@ export const metadata = {
 };
 
 export default async function AdminListingsPage() {
-  const listings = await getAllListings();
+  let listings = [];
+  let loadError = '';
+  try {
+    listings = await getAllListings();
+  } catch {
+    loadError =
+      'We could not load listings right now. Please refresh the page or try again shortly.';
+  }
 
   return (
     <div className="space-y-6">
@@ -17,7 +25,15 @@ export default async function AdminListingsPage() {
         title="Manage Listings"
         description="Every listing on BecheDaw. Removing a listing is immediate and cannot be undone."
       >
-        {listings.length === 0 ? (
+        {loadError ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-xl border border-rose-100 bg-rose-50 px-4 py-3 text-sm leading-relaxed text-rose-700"
+          >
+            <FiAlertCircle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
+            <p>{loadError}</p>
+          </div>
+        ) : listings.length === 0 ? (
           <EmptyState
             title="No listings yet"
             description="Sellers have not created any listings yet. They will appear here as soon as they are published."

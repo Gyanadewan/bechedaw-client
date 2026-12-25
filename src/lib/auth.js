@@ -3,6 +3,7 @@
 // driver. Client code must use `@/lib/auth-client` instead.
 
 import { betterAuth } from "better-auth";
+import { jwt } from "better-auth/plugins";
 import { admin } from "better-auth/plugins/admin";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements } from "better-auth/plugins/admin/access";
@@ -186,6 +187,14 @@ export const auth = betterAuth({
     client,
   }),
   plugins: [
+    // Issues short-lived JWTs for the signed-in user (`subject` = user
+    // id) at GET /api/auth/token and publishes the signing keys at
+    // GET /api/auth/jwks. Server Actions exchange the session for one
+    // of these tokens to call the Express API (`/api/products`), which
+    // verifies it against the JWKS endpoint (see the server's
+    // `verifyToken` middleware). Without this plugin the Express
+    // backend cannot authenticate any request.
+    jwt(),
     // The admin plugin adds a `role` field with `input: false`, so no
     // client sign-up/sign-in request can ever set it directly. New users
     // receive `defaultRole` ("buyer") unless the trusted `databaseHooks`
