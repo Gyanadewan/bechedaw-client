@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { motion } from 'framer-motion';
+import { authClient } from '@/lib/auth-client';
 import {
   FiArrowLeft,
   FiArrowRight,
@@ -82,12 +83,27 @@ const CheckoutPage = () => {
       setPaymentLoading(true);
       setPaymentError('');
 
+      // The Express API authenticates buyers with a Better Auth JWT
+      // (Bearer). Exchange the session cookie for one via the auth
+      // client's `$fetch('/token')` — this better-auth version's
+      // `jwtClient` plugin exposes no `getToken()` action (calling it
+      // 404s), while `/token` itself works with the session cookie.
+      // Only the listing id is sent; price is read from MongoDB.
+      const { data: tokenData, error: tokenError } = await authClient.$fetch(
+        '/token',
+        { credentials: 'include' }
+      );
+      if (tokenError || !tokenData?.token) {
+        throw new Error('Please sign in to complete your purchase.');
+      }
+
       const response = await fetch(
-        `${API_URL}/payments/create-checkout-session`,
+        `${API_URL}/api/payments/create-checkout-session`,
         {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            Authorization: `Bearer ${tokenData.token}`,
           },
           credentials: 'include',
           body: JSON.stringify({ listingId }),
