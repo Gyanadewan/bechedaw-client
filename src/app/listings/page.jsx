@@ -5,7 +5,7 @@ import {
   LISTING_CATEGORIES,
   formatDate,
   formatMoney,
-  getAllListings,
+  getFilteredListings,
 } from '@/lib/dashboard-data';
 
 export const metadata = {
@@ -17,35 +17,26 @@ export default async function BrowseListingsPage(props) {
   // Next.js 16: `searchParams` is a Promise in Server Components.
   const searchParams = await props.searchParams;
   const query = String(searchParams?.q || '').trim();
-  const categoryParam = String(searchParams?.category || '').trim();
-  // Unknown categories are ignored (treated as "All") rather than
-  // showing a misleading empty result for a hand-typed URL.
-  const activeCategory = LISTING_CATEGORIES.includes(categoryParam)
-    ? categoryParam
-    : '';
+  // `category` arrives as a category name from the filter chips below or
+  // as the category id returned by GET /api/categories/popular (homepage
+  // cards). Either way it is forwarded to the backend filter API, which
+  // resolves ids and returns only matching listings — no filtering of an
+  // already-loaded list on this page.
+  const activeCategory = String(searchParams?.category || '').trim();
 
   let listings = [];
   let loadError = '';
   try {
-    listings = await getAllListings();
+    listings = await getFilteredListings({
+      category: activeCategory,
+      q: query,
+    });
   } catch {
     loadError =
       'We could not load listings right now. Please refresh the page or try again shortly.';
   }
 
-  const term = query.toLowerCase();
-  const visibleListings = listings.filter((listing) => {
-    if (activeCategory && listing.category !== activeCategory) {
-      return false;
-    }
-    if (!term) {
-      return true;
-    }
-    return [listing.title, listing.category, listing.location, listing.description]
-      .join(' ')
-      .toLowerCase()
-      .includes(term);
-  });
+  const visibleListings = listings;
 
   return (
     <section className="bg-gray-50">
@@ -81,6 +72,9 @@ export default async function BrowseListingsPage(props) {
             <label htmlFor="browse-search" className="sr-only">
               Search listings
             </label>
+            {activeCategory && (
+              <input type="hidden" name="category" value={activeCategory} />
+            )}
             <input
               id="browse-search"
               name="q"

@@ -248,6 +248,30 @@ export async function getAllListings() {
   return docs.map(serializeListing);
 }
 
+// Browse Listings filters travel to the backend (`GET /api/products`
+// accepts `category` — a category name or the id returned by
+// `GET /api/categories/popular` — plus the `q` search term) instead of
+// filtering an already-loaded list here.
+export async function getFilteredListings({
+  category = "",
+  q = "",
+  sellerId = "",
+} = {}) {
+  const params = new URLSearchParams();
+  if (category) {
+    params.set("category", category);
+  }
+  if (q) {
+    params.set("q", q);
+  }
+  if (sellerId) {
+    params.set("sellerId", sellerId);
+  }
+  const qs = params.toString();
+  const docs = await fetchProducts(qs ? `?${qs}` : "");
+  return docs.map(serializeListing);
+}
+
 export async function countListings() {
   const docs = await fetchProducts("");
   return docs.length;
