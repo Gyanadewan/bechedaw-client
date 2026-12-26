@@ -13,7 +13,9 @@
 // to. There is no Next.js-side `listings` collection anymore.
 
 import { ObjectId } from "mongodb";
+import { headers } from "next/headers";
 import {
+  auth,
   mongoDb,
   normalizeRole,
   normalizeSellerApplicationStatus,
@@ -118,15 +120,26 @@ function serializeOrder(doc) {
   if (!doc) {
     return null;
   }
+  const total = doc.total ?? doc.totalAmount ?? doc.amount ?? null;
+  const quantity = Number(doc.quantity) || 1;
   return {
     id: String(doc._id),
     title:
       doc.title || doc.productTitle || doc.itemTitle || doc.listingTitle || "",
+    imageUrl: doc.imageUrl || doc.image || "",
+    listingId: doc.listingId ? String(doc.listingId) : null,
+    productId: doc.productId ? String(doc.productId) : null,
     buyerId: doc.buyerId ? String(doc.buyerId) : null,
     buyerEmail: doc.buyerEmail || "",
     sellerId: doc.sellerId ? String(doc.sellerId) : null,
     sellerEmail: doc.sellerEmail || "",
-    total: doc.total ?? doc.totalAmount ?? doc.amount ?? null,
+    price:
+      doc.price ??
+      (total != null ? Number(total) / quantity : null),
+    quantity,
+    total,
+    totalAmount: total,
+    currency: doc.currency || "usd",
     status: doc.status || "",
     paymentStatus: doc.paymentStatus || (doc.paid ? "paid" : ""),
     createdAt: serializeDate(doc.createdAt),
@@ -267,6 +280,69 @@ export async function getOrdersBySeller(sellerId) {
 export async function getAllOrders() {
   const docs = await findSorted("orders", {});
   return docs.map(serializeOrder);
+}
+
+// Buyer My Orders reads go through the Express orders API
+// (`GET /api/orders/me`, `GET /api/orders/:id`) instead of MongoDB
+// directly, so the API's token + buyer checks are the access control.
+// The token exchange mirrors `getAccessToken` in
+// `@/app/dashboard/actions`: the session cookie is traded for a
+// short-lived Better Auth JWT verified by the server via JWKS.
+async function fetchOrders(path) {
+  const requestHeaders = await headers();
+  const tokenResult = await auth.api.getToken({ headers: requestHeaders });
+  if (!tokenResult?.token) {
+    throw new Error("Your session has expired. Please sign in again.");
+  }
+
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/orders${path}`, {
+      headers: {
+        Authorization: `Bearer ${tokenResult.token}`,
+      },
+      // No-store: a just-completed purchase must appear immediately.
+      cache: "no-store",
+    });
+  } catch {
+    throw new Error(
+      "Could not reach the orders service. Please try again later.",
+    );
+  }
+
+  if (!response.ok) {
+    let message = "";
+    try {
+      message = (await response.json())?.message || "";
+    } catch {
+      // Non-JSON error body; fall through to the generic message.
+    }
+    throw new Error(message || `Orders request failed (${response.status}).`);
+  }
+  return response.json();
+}
+
+export async function getMyOrders() {
+  const result = await fetchOrders("/me");
+  const docs = result?.data ?? result;
+  if (!Array.isArray(docs)) {
+    throw new Error("Orders request failed. Please try again later.");
+  }
+  return docs.map(serializeOrder);
+}
+
+export async function getMyOrderById(id) {
+  try {
+    const result = await fetchOrders(`/${encodeURIComponent(id)}`);
+    return serializeOrder(result?.data ?? result);
+  } catch (error) {
+    // The API only returns the buyer's own orders, so its 404 covers
+    // both missing and other buyers' orders.
+    if (error.message === "Order not found") {
+      return null;
+    }
+    throw error;
+  }
 }
 
 // ---- Reviews ----
