@@ -10,14 +10,15 @@ import { MdEmail, MdLocationOn, MdPhone } from "react-icons/md";
 
 const Footer = () => {
   return (
-    <footer className="bg-[#101827] text-gray-300">
-      <div className="mx-auto max-w-7xl px-6 pt-16 pb-8">
+    <footer className="relative overflow-hidden bg-[#101827] text-gray-300">
+      <div className="pointer-events-none absolute -top-32 left-1/4 h-64 w-64 rounded-full bg-[#16a085]/10 blur-[100px]" />
 
-        <div className="grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="relative mx-auto max-w-7xl px-6 pt-16 pb-8">
+        <div className="grid grid-cols-1 gap-12 sm:grid-cols-2 lg:grid-cols-4">
 
           {/* Brand */}
           <div>
-            <Link href="/" className="text-3xl font-extrabold text-white">
+            <Link href="/" className="text-3xl font-extrabold tracking-tight text-white">
               Beche<span className="text-[#16a085]">Daw</span>.
             </Link>
 
@@ -26,17 +27,19 @@ const Footer = () => {
               and sellers to make online shopping simple, secure and convenient.
             </p>
 
-            <div className="mt-6 flex gap-3">
+            {/* Social Links */}
+            <div className="mt-7 flex gap-3">
               {[
-                { icon: <FaFacebookF />, href: "#" },
-                { icon: <FaInstagram />, href: "#" },
-                { icon: <FaLinkedinIn />, href: "#" },
-                { icon: <FaXTwitter />, href: "#" },
-              ].map((social, index) => (
+                { icon: <FaFacebookF />, href: "#", label: "Facebook" },
+                { icon: <FaInstagram />, href: "#", label: "Instagram" },
+                { icon: <FaLinkedinIn />, href: "#", label: "LinkedIn" },
+                { icon: <FaXTwitter />, href: "#", label: "X" },
+              ].map((social) => (
                 <a
-                  key={index}
+                  key={social.label}
                   href={social.href}
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-[#16a085]"
+                  aria-label={social.label}
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-gray-300 transition-all duration-300 hover:-translate-y-1 hover:border-[#16a085] hover:bg-[#16a085] hover:text-white"
                 >
                   {social.icon}
                 </a>
@@ -46,21 +49,22 @@ const Footer = () => {
 
           {/* Quick Links */}
           <div>
-            <h3 className="mb-6 text-lg font-semibold text-white">
+            <h3 className="mb-6 text-base font-bold text-white">
               Quick Links
             </h3>
+
             <ul className="space-y-4 text-sm">
               {[
                 ["Home", "/"],
-                ["Browse Listings", "/listings"],
-                ["Categories", "/categories"],
+                ["Browse Listings", "/browse-listings"],
+                ["How It Works", "/how-it-works"],
                 ["About Us", "/about"],
                 ["Contact Us", "/contact"],
               ].map(([name, href]) => (
                 <li key={name}>
                   <Link
                     href={href}
-                    className="transition hover:pl-1 hover:text-[#16a085]"
+                    className="inline-flex transition-all duration-300 hover:translate-x-1 hover:text-[#16a085]"
                   >
                     {name}
                   </Link>
@@ -71,13 +75,14 @@ const Footer = () => {
 
           {/* For Users */}
           <div>
-            <h3 className="mb-6 text-lg font-semibold text-white">
+            <h3 className="mb-6 text-base font-bold text-white">
               For Users
             </h3>
+
             <ul className="space-y-4 text-sm">
               {[
-                ["Create Account", "/register"],
-                ["Sign In", "/login"],
+                ["Create Account", "/sign-up"],
+                ["Sign In", "/sign-in"],
                 ["My Dashboard", "/dashboard"],
                 ["Sell an Item", "/dashboard/seller"],
                 ["My Profile", "/profile"],
@@ -85,7 +90,7 @@ const Footer = () => {
                 <li key={name}>
                   <Link
                     href={href}
-                    className="transition hover:pl-1 hover:text-[#16a085]"
+                    className="inline-flex transition-all duration-300 hover:translate-x-1 hover:text-[#16a085]"
                   >
                     {name}
                   </Link>
@@ -96,14 +101,14 @@ const Footer = () => {
 
           {/* Contact */}
           <div>
-            <h3 className="mb-6 text-lg font-semibold text-white">
+            <h3 className="mb-6 text-base font-bold text-white">
               Contact Us
             </h3>
 
             <ul className="space-y-5 text-sm">
               <li className="flex items-start gap-3">
-                <MdLocationOn className="mt-1 shrink-0 text-xl text-[#16a085]" />
-                <span>Bangladesh</span>
+                <MdLocationOn className="mt-0.5 shrink-0 text-xl text-[#16a085]" />
+                <span className="leading-6">Bangladesh</span>
               </li>
 
               <li className="flex items-center gap-3">
@@ -120,12 +125,12 @@ const Footer = () => {
         </div>
 
         {/* Bottom */}
-        <div className="mt-14 flex flex-col items-center justify-between gap-4 border-t border-white/10 pt-8 text-center text-sm sm:flex-row">
+        <div className="mt-14 flex flex-col items-center justify-between gap-5 border-t border-white/10 pt-8 text-center text-sm sm:flex-row">
           <p className="text-gray-400">
             © {new Date().getFullYear()} BecheDaw. All rights reserved.
           </p>
 
-          <div className="flex gap-6">
+          <div className="flex flex-wrap justify-center gap-6">
             <Link href="/privacy" className="transition hover:text-[#16a085]">
               Privacy Policy
             </Link>
@@ -134,7 +139,6 @@ const Footer = () => {
             </Link>
           </div>
         </div>
-
       </div>
     </footer>
   );
