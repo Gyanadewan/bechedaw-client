@@ -58,7 +58,10 @@ const CheckoutPage = () => {
           throw new Error('Invalid product information');
         }
 
-        if (item.status !== 'active') {
+        // API-created products are stamped "active"; pre-existing
+        // catalogue products use "available". Both mean purchasable
+        // (e.g. "sold" does not).
+        if (item.status !== 'active' && item.status !== 'available') {
           throw new Error('This product is not available for purchase.');
         }
 

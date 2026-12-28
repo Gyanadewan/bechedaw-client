@@ -39,7 +39,7 @@ export default async function AdminOverviewPage() {
     recentUsers,
   ] = await Promise.all([
     countDocuments('user'),
-    countDocuments('user', { role: 'buyer' }),
+    countDocuments('user', { role: 'user' }),
     countDocuments('user', { role: 'seller' }),
     countDocuments('user', { role: 'admin' }),
     countDocuments('user', { sellerApplicationStatus: 'pending' }),

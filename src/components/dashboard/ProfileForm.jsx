@@ -1,63 +1,154 @@
-'use client';
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { FiAlertCircle, FiCheckCircle, FiLoader, FiSave } from 'react-icons/fi';
-import { updateUser } from '@/lib/auth-client';
+"use client";
+
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  FiAlertCircle,
+  FiCamera,
+  FiCheckCircle,
+  FiImage,
+  FiLoader,
+  FiSave,
+  FiTrash2,
+  FiUpload,
+  FiUser,
+} from "react-icons/fi";
+import { updateUser } from "@/lib/auth-client";
+
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 
 const inputClassName =
-  'w-full rounded-xl border border-gray-200 bg-white py-3 px-4 text-[15px] text-gray-900 shadow-sm outline-none transition placeholder:text-gray-400 focus:border-[#16A34A]/50 focus:ring-4 focus:ring-[#16A34A]/10 disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-500';
+  "w-full rounded-xl border border-gray-200 bg-white py-3 px-4 text-[15px] text-gray-900 shadow-sm outline-none transition placeholder:text-gray-400 focus:border-[#16A34A]/50 focus:ring-4 focus:ring-[#16A34A]/10 disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-500";
 
 export default function ProfileForm({ user }) {
   const router = useRouter();
-  const [name, setName] = useState(user.name || '');
-  const [imageUrl, setImageUrl] = useState(user.image || '');
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const fileInputRef = useRef(null);
+
+  const [name, setName] = useState(user.name || "");
+  const [profileImage, setProfileImage] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState(user.image || "");
+  const [removeImage, setRemoveImage] = useState(false);
+
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleImageChange = (event) => {
+    const file = event.target.files?.[0];
+
+    if (!file) return;
+
+    setError("");
+    setSuccess("");
+
+    if (!file.type.startsWith("image/")) {
+      setError("Please select a valid image file.");
+      event.target.value = "";
+      return;
+    }
+
+    if (file.size > MAX_IMAGE_SIZE) {
+      setError("Profile image must be 5 MB or smaller.");
+      event.target.value = "";
+      return;
+    }
+
+    const objectUrl = URL.createObjectURL(file);
+
+    setProfileImage(file);
+    setPreviewUrl(objectUrl);
+    setRemoveImage(false);
+  };
+
+  const handleRemoveImage = () => {
+    setProfileImage(null);
+    setPreviewUrl("");
+    setRemoveImage(true);
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+
+    setError("");
+    setSuccess("");
+  };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    setError('');
-    setSuccess('');
+
+    setError("");
+    setSuccess("");
 
     if (!name.trim()) {
-      setError('Please enter your full name.');
-      return;
-    }
-    if (name.trim().length < 2) {
-      setError('Full name must be at least 2 characters long.');
+      setError("Please enter your full name.");
       return;
     }
 
-    const trimmedImage = imageUrl.trim();
-    if (trimmedImage) {
-      try {
-        const parsed = new URL(trimmedImage);
-        if (!['http:', 'https:'].includes(parsed.protocol)) {
-          throw new Error('Invalid protocol');
-        }
-      } catch {
-        setError('Please enter a valid image URL starting with http:// or https://.');
-        return;
-      }
+    if (name.trim().length < 2) {
+      setError("Full name must be at least 2 characters long.");
+      return;
     }
 
     setIsSubmitting(true);
+
     try {
-      const payload = { name: name.trim() };
-      if (trimmedImage) {
-        payload.image = trimmedImage;
+      let uploadedImageUrl = user.image || "";
+
+      // Upload the newly selected image to ImgBB.
+      if (profileImage) {
+        const formData = new FormData();
+        formData.append("image", profileImage);
+
+        const response = await fetch("/api/upload-image", {
+          method: "POST",
+          body: formData,
+        });
+
+        const result = await response.json();
+
+        if (!response.ok || !result.imageUrl) {
+          throw new Error(
+            result.error || "Unable to upload profile image."
+          );
+        }
+
+        uploadedImageUrl = result.imageUrl;
       }
+
+      // Prepare the existing Better Auth profile update.
+      const payload = {
+        name: name.trim(),
+      };
+
+      if (removeImage) {
+        payload.image = "";
+      } else if (profileImage) {
+        payload.image = uploadedImageUrl;
+      }
+
       const { error: updateError } = await updateUser(payload);
+
       if (updateError) {
-        setError('We could not update your profile. Please try again.');
-        return;
+        throw new Error(
+          updateError.message || "We could not update your profile."
+        );
       }
-      setSuccess('Profile updated successfully.');
+
+      setSuccess("Profile updated successfully.");
+
+      setProfileImage(null);
+      setRemoveImage(false);
+
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+
       router.refresh();
-    } catch {
-      setError('We could not update your profile. Please try again.');
+    } catch (error) {
+      setError(
+        error.message || "We could not update your profile. Please try again."
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -70,22 +161,103 @@ export default function ProfileForm({ user }) {
           role="alert"
           className="mb-5 flex items-start gap-2.5 rounded-xl border border-rose-100 bg-rose-50 px-4 py-3 text-sm leading-relaxed text-rose-700"
         >
-          <FiAlertCircle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
+          <FiAlertCircle
+            aria-hidden="true"
+            className="mt-0.5 h-5 w-5 shrink-0"
+          />
           <p>{error}</p>
         </div>
       )}
+
       {success && !error && (
         <div
           role="status"
           aria-live="polite"
           className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm leading-relaxed text-[#15803D]"
         >
-          <FiCheckCircle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
+          <FiCheckCircle
+            aria-hidden="true"
+            className="mt-0.5 h-5 w-5 shrink-0"
+          />
           <p>{success}</p>
         </div>
       )}
 
-      <div className="space-y-4">
+      <div className="space-y-5">
+        {/* Profile Image */}
+        <div>
+          <label className="mb-3 block text-sm font-semibold text-gray-900">
+            Profile Photo
+          </label>
+
+          <div className="flex flex-col gap-4 rounded-2xl border border-gray-200 bg-gray-50/70 p-4 sm:flex-row sm:items-center">
+            <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-emerald-50 shadow-sm">
+              {previewUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={previewUrl}
+                  alt="Profile preview"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <FiUser className="h-10 w-10 text-emerald-600" />
+              )}
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-gray-900">
+                Your profile picture
+              </p>
+
+              <p className="mt-1 text-xs leading-relaxed text-gray-500">
+                Upload a photo to personalize your BecheDaw account.
+                JPG, PNG or WEBP. Maximum 5 MB.
+              </p>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isSubmitting}
+                  className="inline-flex items-center gap-2 rounded-full bg-[#16A34A] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#15803D] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <FiUpload className="h-4 w-4" />
+                  Choose Photo
+                </button>
+
+                {previewUrl && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveImage}
+                    disabled={isSubmitting}
+                    className="inline-flex items-center gap-2 rounded-full border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-rose-600 transition hover:bg-rose-50 disabled:opacity-60"
+                  >
+                    <FiTrash2 className="h-4 w-4" />
+                    Remove
+                  </button>
+                )}
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                onChange={handleImageChange}
+                disabled={isSubmitting}
+                className="hidden"
+              />
+
+              {profileImage && (
+                <p className="mt-2 truncate text-xs font-medium text-gray-600">
+                  <FiImage className="mr-1 inline h-3.5 w-3.5" />
+                  {profileImage.name}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Full Name */}
         <div>
           <label
             htmlFor="profile-name"
@@ -93,6 +265,7 @@ export default function ProfileForm({ user }) {
           >
             Full name
           </label>
+
           <input
             id="profile-name"
             name="name"
@@ -106,6 +279,7 @@ export default function ProfileForm({ user }) {
           />
         </div>
 
+        {/* Email */}
         <div>
           <label
             htmlFor="profile-email"
@@ -113,6 +287,7 @@ export default function ProfileForm({ user }) {
           >
             Email address
           </label>
+
           <input
             id="profile-email"
             type="email"
@@ -121,40 +296,18 @@ export default function ProfileForm({ user }) {
             aria-describedby="profile-email-help"
             className={inputClassName}
           />
-          <p id="profile-email-help" className="mt-1.5 text-xs text-gray-500">
-            Your email is tied to your sign-in account and cannot be changed
-            here.
-          </p>
-        </div>
 
-        <div>
-          <label
-            htmlFor="profile-image"
-            className="mb-1.5 block text-sm font-semibold text-gray-900"
+          <p
+            id="profile-email-help"
+            className="mt-1.5 text-xs text-gray-500"
           >
-            Profile photo URL{' '}
-            <span className="font-normal text-gray-400">(optional)</span>
-          </label>
-          <input
-            id="profile-image"
-            name="image"
-            type="url"
-            inputMode="url"
-            placeholder="https://…"
-            value={imageUrl}
-            disabled={isSubmitting}
-            onChange={(event) => setImageUrl(event.target.value)}
-            aria-describedby="profile-image-help"
-            className={inputClassName}
-          />
-          <p id="profile-image-help" className="mt-1.5 text-xs text-gray-500">
-            {user.image
-              ? 'Leave your current photo URL as-is to keep it, or paste a new one.'
-              : 'BecheDaw does not host photo uploads yet — link a hosted image instead.'}
+            Your email is tied to your sign-in account and cannot be
+            changed here.
           </p>
         </div>
       </div>
 
+      {/* Save Profile */}
       <button
         type="submit"
         disabled={isSubmitting}
@@ -163,8 +316,11 @@ export default function ProfileForm({ user }) {
       >
         {isSubmitting ? (
           <>
-            <FiLoader aria-hidden="true" className="h-5 w-5 animate-spin" />
-            Saving…
+            <FiLoader
+              aria-hidden="true"
+              className="h-5 w-5 animate-spin"
+            />
+            Saving...
           </>
         ) : (
           <>

@@ -85,8 +85,9 @@ export async function POST(request) {
     // Free-tier Gemini quota is per model per day (20 requests/day) and
     // models get retired, so one hard-coded model is a single point of
     // failure. Try the configured model first, then fall back to other
-    // current Flash models when it is rate-limited (429) or unavailable
-    // (404). generateContent is used instead of interactions.create
+    // current Flash models when it is rate-limited (429), unavailable
+    // (404), or experiencing high demand (503). generateContent is used
+    // instead of interactions.create
     // because the latter's SDK retry logic masks 429s on Node 22
     // ("TypeError: unusable" from cloning a consumed request), hiding
     // the real status this fallback needs.
@@ -94,7 +95,7 @@ export async function POST(request) {
       ...new Set([
         process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
         "gemini-3.5-flash-lite",
-        "gemini-flash-latest",
+        "gemini-3.1-flash-lite",
       ]),
     ];
 
@@ -107,6 +108,10 @@ export async function POST(request) {
           config: {
             systemInstruction,
             maxOutputTokens: 700,
+            // No SDK retries: a daily-quota 429 will not clear within
+            // backoff delays, so fail fast to the next model instead of
+            // holding the request open for minutes.
+            httpOptions: { retryOptions: { attempts: 1 } },
           },
         });
         reply = result.text || "";
@@ -114,7 +119,7 @@ export async function POST(request) {
       } catch (attemptError) {
         const status = attemptError?.status;
         const isLastModel = index === models.length - 1;
-        if (!isLastModel && (status === 429 || status === 404)) {
+        if (!isLastModel && (status === 429 || status === 404 || status === 503)) {
           console.warn(
             `Chat model ${model} unavailable (status ${status}), trying fallback model.`
           );
