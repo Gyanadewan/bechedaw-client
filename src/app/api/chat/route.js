@@ -93,9 +93,9 @@ export async function POST(request) {
     // the real status this fallback needs.
     const models = [
       ...new Set([
-        process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
+        process.env.GEMINI_MODEL || "gemini-2.5-flash-lite",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
       ]),
     ];
 
@@ -118,6 +118,24 @@ export async function POST(request) {
         break;
       } catch (attemptError) {
         const status = attemptError?.status;
+        const detail = String(attemptError?.message || "");
+        // Invalid/expired API key (e.g. 401 ACCESS_TOKEN_TYPE_UNSUPPORTED
+        // or "API key not valid"): every model will fail the same way, so
+        // fail fast with an actionable server log instead of masking a
+        // configuration error as a transient outage. The client still
+        // receives only the generic message from the outer catch.
+        if (
+          status === 401 ||
+          status === 403 ||
+          /api key not valid|ACCESS_TOKEN_TYPE_UNSUPPORTED/i.test(detail)
+        ) {
+          console.error(
+            `Chat model ${model} rejected GEMINI_API_KEY (status ${status}). ` +
+              "Verify GEMINI_API_KEY in client/.env is a valid, unexpired " +
+              `Gemini API key from Google AI Studio. Detail: ${detail.slice(0, 300)}`
+          );
+          throw attemptError;
+        }
         const isLastModel = index === models.length - 1;
         if (!isLastModel && (status === 429 || status === 404 || status === 503)) {
           console.warn(

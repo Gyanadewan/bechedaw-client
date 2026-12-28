@@ -30,9 +30,29 @@ export default function ProfileForm({ user }) {
   const [previewUrl, setPreviewUrl] = useState(user.image || "");
   const [removeImage, setRemoveImage] = useState(false);
 
+  // After a successful save, router.refresh() supplies the persisted
+  // image as a new prop. Adopt it unless the user has since staged a
+  // local selection/removal, so the preview always matches the saved
+  // state in the database (render-phase prop sync, per React docs).
+  const serverImage = user.image || "";
+  const [lastServerImage, setLastServerImage] = useState(serverImage);
+  if (serverImage !== lastServerImage) {
+    setLastServerImage(serverImage);
+    if (!profileImage && !removeImage) {
+      setPreviewUrl(serverImage);
+    }
+  }
+
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Revoke a temporary preview object URL (never a persisted URL).
+  const revokePreviewUrl = (url) => {
+    if (url && url.startsWith("blob:")) {
+      URL.revokeObjectURL(url);
+    }
+  };
 
   const handleImageChange = (event) => {
     const file = event.target.files?.[0];
@@ -54,6 +74,8 @@ export default function ProfileForm({ user }) {
       return;
     }
 
+    revokePreviewUrl(previewUrl);
+
     const objectUrl = URL.createObjectURL(file);
 
     setProfileImage(file);
@@ -62,6 +84,8 @@ export default function ProfileForm({ user }) {
   };
 
   const handleRemoveImage = () => {
+    revokePreviewUrl(previewUrl);
+
     setProfileImage(null);
     setPreviewUrl("");
     setRemoveImage(true);
@@ -136,6 +160,16 @@ export default function ProfileForm({ user }) {
       }
 
       setSuccess("Profile updated successfully.");
+
+      // Sync the preview with what was persisted in MongoDB (the
+      // uploaded URL, or nothing after removal) instead of keeping
+      // the temporary blob: URL alive past the save.
+      if (removeImage) {
+        setPreviewUrl("");
+      } else if (profileImage) {
+        setPreviewUrl(uploadedImageUrl);
+      }
+      revokePreviewUrl(previewUrl);
 
       setProfileImage(null);
       setRemoveImage(false);
@@ -221,8 +255,12 @@ export default function ProfileForm({ user }) {
                   disabled={isSubmitting}
                   className="inline-flex items-center gap-2 rounded-full bg-[#16A34A] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#15803D] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  <FiUpload className="h-4 w-4" />
-                  Choose Photo
+                  {previewUrl ? (
+                    <FiCamera className="h-4 w-4" />
+                  ) : (
+                    <FiUpload className="h-4 w-4" />
+                  )}
+                  {previewUrl ? "Change Image" : "Choose Photo"}
                 </button>
 
                 {previewUrl && (
@@ -233,7 +271,7 @@ export default function ProfileForm({ user }) {
                     className="inline-flex items-center gap-2 rounded-full border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-rose-600 transition hover:bg-rose-50 disabled:opacity-60"
                   >
                     <FiTrash2 className="h-4 w-4" />
-                    Remove
+                    Remove Image
                   </button>
                 )}
               </div>
